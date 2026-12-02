@@ -41,6 +41,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "vllm_looped_qwen38"))
 
 import pyarrow.parquet as pq
+from scripts.capped_code_recovery import recover_capped_code
+from scripts.eval_public_coding import extract_code, grade_livecodebench
 from scripts.vllm_eval_grid import (
     build_prompt_for,
     download_parquet_cached,
@@ -325,6 +327,7 @@ def run_worker_depth(
     hf_repo: str = "",
     hf_out_prefix: str = "v3_runs/vllm_eval_stage1a_80k",
     tag: str = "",
+    recover_capped: bool = False,
 ) -> None:
     import torch
     from transformers import AutoTokenizer
@@ -492,25 +495,33 @@ def run_worker_depth(
         raw_80k = gen.text
         full_80k = f"<think>\n{raw_80k}" if (thinking and not raw_80k.lstrip().startswith("<think>")) else raw_80k
         finish_80k = str(gen.finish_reason or "stop")
-        pass_80k = bool(grade_item_for(sname, it, full_80k, thinking))
+        def grade_at(trace, finish):
+            if recover_capped and thinking and sname.startswith("livecodebench"):
+                original = extract_code(trace, True)
+                code = recover_capped_code(trace, finish_reason=finish, final_code=original,
+                                           starter_code=it.get("starter_code") or "")
+                return bool(grade_livecodebench(it, code)), bool(code and not original)
+            return bool(grade_item_for(sname, it, trace, thinking)), False
+
+        pass_80k, rescued_80k = grade_at(full_80k, finish_80k)
 
         if n_tok <= 65536:
-            pass_64k = pass_80k
+            pass_64k, rescued_64k = pass_80k, rescued_80k
             finish_64k = finish_80k if n_tok < 65536 or finish_80k == "stop" else "length"
         else:
             txt_64k = tok.decode(tids[:65536], skip_special_tokens=True)
             full_64k = f"<think>\n{txt_64k}" if (thinking and not txt_64k.lstrip().startswith("<think>")) else txt_64k
-            pass_64k = bool(grade_item_for(sname, it, full_64k, thinking))
             finish_64k = "length"
+            pass_64k, rescued_64k = grade_at(full_64k, finish_64k)
 
         if n_tok <= 24576:
-            pass_24k = pass_80k
+            pass_24k, rescued_24k = pass_80k, rescued_80k
             finish_24k = finish_80k if n_tok < 24576 or finish_80k == "stop" else "length"
         else:
             txt_24k = tok.decode(tids[:24576], skip_special_tokens=True)
             full_24k = f"<think>\n{txt_24k}" if (thinking and not txt_24k.lstrip().startswith("<think>")) else txt_24k
-            pass_24k = bool(grade_item_for(sname, it, full_24k, thinking))
             finish_24k = "length"
+            pass_24k, rescued_24k = grade_at(full_24k, finish_24k)
 
         tail_snip = raw_80k.rpartition("</think>")[2][-240:] if "</think>" in raw_80k else raw_80k[-240:]
         return {
@@ -526,6 +537,9 @@ def run_worker_depth(
             "finish": finish_80k,
             "reused_24k_stop": False,
             "tail": tail_snip,
+            **({"recovered_draft_24k": rescued_24k, "recovered_draft_64k": rescued_64k,
+                "recovered_draft": rescued_80k}
+               if recover_capped and thinking and sname.startswith("livecodebench") else {}),
         }
 
     gen_results: Dict[Tuple[str, int], dict] = {}
@@ -725,12 +739,25 @@ def main() -> None:
     ap.add_argument("--prev-dir", default="runs/v3_bugopt/vllm_eval_stage1a_600")
     ap.add_argument("--hf-repo", default="")
     ap.add_argument("--hf-out-prefix", default="v3_runs/vllm_eval_stage1a_80k")
+    ap.add_argument("--recover-capped-code", action="store_true",
+                    help="Use an in-thought Python draft only when LiveCodeBench reaches the cap without a final program")
     ap.add_argument("--worker-depth", type=int, default=0)
     ap.add_argument("--worker-tag", default="")
     args = ap.parse_args()
 
     out_dir = Path(args.out_dir).resolve()
+    if args.recover_capped_code and (
+        args.prev_dir or out_dir == Path(ap.get_default("out_dir")).resolve()
+    ):
+        ap.error("--recover-capped-code requires --prev-dir '' and a separate --out-dir")
     out_dir.mkdir(parents=True, exist_ok=True)
+    recovery_marker = out_dir / "capped-code-recovery-v1.enabled"
+    if args.recover_capped_code:
+        if not recovery_marker.is_file() and any(out_dir.glob("*.jsonl")):
+            ap.error("Choose an empty output directory when enabling capped-code recovery")
+        recovery_marker.touch(exist_ok=True)
+    elif recovery_marker.is_file():
+        ap.error("This output directory belongs to a capped-code recovery run")
     prev_dir = Path(args.prev_dir).resolve() if args.prev_dir else None
     cache_dir = out_dir / ".cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -750,6 +777,7 @@ def main() -> None:
             hf_repo=args.hf_repo,
             hf_out_prefix=args.hf_out_prefix,
             tag=args.worker_tag,
+            recover_capped=args.recover_capped_code,
         )
         return
 
@@ -805,6 +833,8 @@ def main() -> None:
             "--worker-depth", str(T),
             "--worker-tag", tag_s,
         ]
+        if args.recover_capped_code:
+            cmd.append("--recover-capped-code")
         if ckpt_abs:
             cmd.extend(["--ckpt", ckpt_abs])
 
