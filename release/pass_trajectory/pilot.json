@@ -1,0 +1,107 @@
+{
+  "model": "LoopedQwen v3, 8-bit MLX, T=3, direct mode",
+  "runtime": "NVIDIA RTX PRO 6000 Blackwell 96GB (Colab G4), MLX 0.32.5, mlx-lm 0.32.2",
+  "fit": {
+    "train_sha256": "2b2f9f6c42f8dc5dcde13b073d5abaa2fe222dc8dc1f60989513d6b9e9a56a59",
+    "eval_sha256": "a76d9c1508e19db846b540f06a2d1164da24104b420b38621020c6f2940e93b7",
+    "adapter_sha256": "0983e9d8c0c44d8d8daa5f0f8213724a33ca6498c5bcc9dd5ee962511b918596",
+    "metadata_sha256": "6087606feb6355523134d93e4fa12f9c9a9c3c5a3b498818a82cce525540370b",
+    "model_config_sha256": "0b0b8ca3c38174e92315987f65dfc95765a981971a0cc8731d3d38e5d848f3aa",
+    "batch_size": 4,
+    "max_length": 1024,
+    "num_passes": 3,
+    "loop_cd_omega": 0.0,
+    "epochs": 1,
+    "lr": 0.05
+  },
+  "steps": 12,
+  "weight_sha256": {
+    "gate": "42fe5f6ae829005ed87f89e9e3e0ed3843c7afdcbcfce0dfb161689a896de6f1",
+    "scalar": "d0c9f943f06bac5cb5041c66ae18ec06971c796338a1f81e1017c7e206835b77"
+  },
+  "heldout_teacher_forced": {
+    "author": {
+      "item_mean_ce": 2.4519402884931574,
+      "exact_token_sequences": 0
+    },
+    "gate": {
+      "item_mean_ce": 2.4261185446682956,
+      "exact_token_sequences": 0,
+      "supervised_coefficient": {
+        "min": -0.4449034333229065,
+        "mean": -0.20110500597583647,
+        "max": 0.22551730275154114
+      }
+    },
+    "scalar": {
+      "item_mean_ce": 2.4548690180615975,
+      "exact_token_sequences": 0
+    }
+  },
+  "greedy": {
+    "eval": {
+      "n": 48,
+      "data_sha256": "a76d9c1508e19db846b540f06a2d1164da24104b420b38621020c6f2940e93b7",
+      "correct": {
+        "author": 1,
+        "scalar": 1,
+        "gate": 1
+      },
+      "paired": {
+        "gate_vs_author": {
+          "wins": [],
+          "losses": [],
+          "exact_mcnemar_p": 1.0
+        },
+        "gate_vs_scalar": {
+          "wins": [],
+          "losses": [],
+          "exact_mcnemar_p": 1.0
+        }
+      },
+      "record_sha256": {
+        "author": "ab5f8422a94aa9989b4c0d20cad0dae65bb32509e6c7fc84fd0880668e8a2085",
+        "scalar": "bf96277b44754dec319c35dcc2388e04e315f0df6c56898b3e73b58f327952c2",
+        "gate": "ea80be3393ba75c381270b0d6e826cbe0b5100afd363c50ad4da7fda7d809c99"
+      }
+    },
+    "crux": {
+      "n": 97,
+      "data_sha256": "146d00eca7d3fd21f4839b4de96d81c80414646b26b03ce8f515aa92b09f24a6",
+      "correct": {
+        "author": 61,
+        "scalar": 61,
+        "gate": 59
+      },
+      "paired": {
+        "gate_vs_author": {
+          "wins": [
+            "sample_223"
+          ],
+          "losses": [
+            "sample_54",
+            "sample_565",
+            "sample_743"
+          ],
+          "exact_mcnemar_p": 0.625
+        },
+        "gate_vs_scalar": {
+          "wins": [
+            "sample_395"
+          ],
+          "losses": [
+            "sample_256",
+            "sample_54",
+            "sample_565"
+          ],
+          "exact_mcnemar_p": 0.625
+        }
+      },
+      "record_sha256": {
+        "author": "8fd9f23fb84d0517c62273960348f0d4d5440d7679adfea4900885de68d39789",
+        "scalar": "c49e7b02173e82c853052bd05e66005470618b478769f7ee5b08eaed6aad5c7e",
+        "gate": "29cba57727c892281e931a984976f3d123dcb5be086861f9982be3e0edc1cc93"
+      }
+    }
+  }
+}

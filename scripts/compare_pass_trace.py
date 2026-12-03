@@ -7,7 +7,15 @@ from pathlib import Path
 
 
 def compare(data, arms):
-    expected = {r["id"]: r["answer"] for r in map(json.loads, data.splitlines())}
+    rows = [json.loads(line) for line in data.splitlines() if line.strip()]
+    expected = {r["id"]: r["answer"] for r in rows}
+    if not rows or len(rows) != len(expected):
+        raise ValueError("Expected a nonempty data set with unique IDs")
+    if arms["author"]["trajectory_sha256"] is not None:
+        raise ValueError("The author arm has an additional trajectory checkpoint")
+    overlays = [arms[k]["trajectory_sha256"] for k in ("gate", "scalar")]
+    if None in overlays or overlays[0] == overlays[1]:
+        raise ValueError("Expected two distinct learned checkpoints")
     digest = hashlib.sha256(data).hexdigest()
     indexed = {}
     for arm, record in arms.items():

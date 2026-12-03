@@ -10,6 +10,8 @@ The author's LoopCD provides a related, fixed extrapolation at inference. This e
 
 After 12 updates on a G4, the mean per-item cross-entropy on the 48 held-out traces was 2.45194 for the original v3, 2.45487 for the learned constant, and 2.42612 for the learned trajectory correction. The adaptive coefficient ranged from −0.445 to +0.226 at supervised positions. These values cover answer tokens and EOS under teacher forcing. Greedy exact match measures whether the model can produce the entire answer on its own.
 
+All three models answered the same one of the 48 synthetic holdout problems correctly. On the 97 integer-output CRUXEval problems, original v3 and the learned constant each scored 61/97. The trajectory model scored 59/97. Against original v3 it recovered one answer and lost three (exact paired McNemar p = 0.625). The three public-data arms ran on the same G4. The fitted correction improved held-out likelihood, while the observed exact-match scores provide no evidence of a task accuracy gain. The [pilot record](../release/pass_trajectory/pilot.json) includes the discordant IDs, checkpoint hashes and evaluation file digests.
+
 ## Reproduce the pilot
 
 The experiment uses the MLX 8-bit conversion of `Qwen/Qwen3.8-27B` at `37561816e66b5b9153b1b64c10968c18c1e6f4a0` and the author's `ckpt_final.safetensors` and adjacent metadata from `sliderforthewin/Looped-Qwen3.8-27B` at `121768407da1c98dc883dc5b2390cfaa06d234a3`. The adapter's SHA-256 is `0983e9d8c0c44d8d8daa5f0f8213724a33ca6498c5bcc9dd5ee962511b918596`. The original BF16 LiveCodeBench reproduction used a separate evaluation protocol.

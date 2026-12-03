@@ -79,6 +79,7 @@
 !/release/*.md
 !/release/pass_trajectory/
 !/release/pass_trajectory/gate.json
+!/release/pass_trajectory/pilot.json
 !/release/pass_trajectory/scalar.json
 !/docs/
 /docs/*
