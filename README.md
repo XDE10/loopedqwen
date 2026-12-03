@@ -131,6 +131,22 @@ Evaluated under official `Qwen3.8` sampling (`temperature=1.0`, `top_p=0.95`, `t
 
 ---
 
+## Optional recovery for capped coding answers
+
+The vLLM coding evaluator can recover a complete Python draft from a thinking trace that reaches its token cap without a final program. It uses the latest fenced draft that compiles and matches the public starter interface or provides a standard-input entry point. The selection requires zero extra model tokens and reads no test results. Explicit final code and natural completions retain the original behavior.
+
+Use a dedicated directory for this experimental mode:
+
+```bash
+python scripts/vllm_eval_uncapped.py --mode full-external --passes 3 \
+  --ckpt /path/to/ckpt_final.safetensors --cap-tokens 24576 \
+  --recover-capped-code --prev-dir '' --out-dir runs/capped-code-recovery
+```
+
+The output marks which items used a draft. A marked item still has to pass the existing benchmark grader.
+
+---
+
 ## Twice the Core Depth — Half the Surface Tokens
 
 ![Token Compression and MTP Speed Parity](assets/charts/02_speed_and_latency_breakthrough.png)
@@ -166,3 +182,11 @@ Full implementation recipes and architectural notes live in **[`docs/TO_EXPLORE.
 - [`looped_qwen38.py`](looped_qwen38.py), [`looped_qwen38_flash.py`](looped_qwen38_flash.py), & [`speculative.py`](speculative.py) — MLX `gated_workspace` wrappers (`Qwen3.8-27B` & `Qwen3.8-Flash-Next`), log-space WY GatedDeltaNet chunk scan, and MTP/DFlash2 speculative decoding
 - [`train_loop.py`](train_loop.py), [`scripts/train_flash_loop.py`](scripts/train_flash_loop.py), & [`train_drafter.py`](train_drafter.py) — Stage 1 SFT, Stage 2 RLVR, and BF16 MTP drafter training
 - [`runs/v3_bugopt/V3_SCORECARD.md`](runs/v3_bugopt/V3_SCORECARD.md) & [`docs/V31_AND_LOOPCD_REVIEW.md`](docs/V31_AND_LOOPCD_REVIEW.md) — Complete `80k` benchmark scorecard and `v3.1 + LoopCD` ablations
+
+## Prefix-only recovery CPU gate
+
+For the frozen five-arm replay of the existing 175-question archive, see
+[the prefix recovery gate protocol](docs/PREFIX_RECOVERY_GATE.md). It preserves
+the legacy recovery control, adds opt-in prefix-only recovery, and separates
+candidate selection from isolated canonical CPU judging. Ordinary evaluator
+calls keep their previous defaults; no model execution is required for replay.
