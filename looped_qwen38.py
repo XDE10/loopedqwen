@@ -1044,13 +1044,13 @@ class LoopedQwen38(nn.Module):
             keep = None if decode_passes is None else set(decode_passes)
             logits = []
             last_hidden = None
-            for p, o in enumerate(core_outs):
+            for p in range(T):
                 if keep is not None and p not in keep:
                     logits.append(None)
                     continue
                 is_final = p == T - 1
                 lg, hid = self._head(
-                    o,
+                    self._deep_supervision_input(core_outs, p),
                     coda_caches=None,
                     ckpt=ckpt,
                     logit_slice=logit_slice,
@@ -1259,13 +1259,13 @@ class LoopedQwen38(nn.Module):
             keep = None if decode_passes is None else set(decode_passes)
             logits = []
             last_hidden = None
-            for p, o in enumerate(core_outs):
+            for p in range(T):
                 if keep is not None and p not in keep:
                     logits.append(None)
                     continue
                 is_final = p == T - 1
                 lg, hid = self._head(
-                    o,
+                    self._deep_supervision_input(core_outs, p),
                     coda_c,
                     ckpt,
                     logit_slice=logit_slice,
@@ -1294,6 +1294,9 @@ class LoopedQwen38(nn.Module):
             hidden_out=hidden_out if return_hidden else None,
             captured=captured if capture_layers is not None else None,
         )
+
+    def _deep_supervision_input(self, core_outs, p):
+        return core_outs[p]
 
     def _apply_loop_cd(
         self, core_outs: List[mx.array], *, thinking: Optional[bool] = None

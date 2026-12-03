@@ -1,5 +1,7 @@
 # Looped Qwen3.8-27B
 
+This fork adds a [trainable three-pass correction for code tracing](docs/PASS_TRAJECTORY.md). It learns how far to advance or retract each token's final hidden-state update on top of the original v3 checkpoint.
+
 **A smarter, 2× more concise local coding & reasoning AI — upgrading `Qwen 3.8 27B` to loop internally before speaking so it solves harder problems in half the `<think>` tokens (`~2–3.5×` faster time-to-answer).**
 
 - **New to local AI? Read the plain-English [Everyday AI User Guide](docs/USER_GUIDE.md)** *(Browser Chat, Mac App, Claude Code, Cursor, Cline)*

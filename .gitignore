@@ -11,6 +11,7 @@
 !/install_cuda.sh
 !/requirements.txt
 !/looped_qwen38.py
+!/pass_trajectory.py
 !/looped_qwen38_flash.py
 !/qwen4_exp_mlx.py
 !/speculative.py
@@ -76,6 +77,9 @@
 !/release/
 /release/*
 !/release/*.md
+!/release/pass_trajectory/
+!/release/pass_trajectory/gate.json
+!/release/pass_trajectory/scalar.json
 !/docs/
 /docs/*
 !/docs/*.md

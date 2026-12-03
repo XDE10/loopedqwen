@@ -54,7 +54,9 @@ def main() -> None:
         help="HuggingFace repo ID, local MLX path, or 'auto' to reuse ~/.mlx-serve/models or HF cache (default: auto)",
     )
     ap.add_argument("--checkpoint", "--adapter", dest="checkpoint", default=None)
-    ap.add_argument("--variant", choices=sorted(VARIANT_FILES.keys()), default="v3.1")
+    ap.add_argument("--pass-trajectory", type=Path, help="Load a learned three-pass correction on top of v3")
+    ap.add_argument("--variant", choices=sorted(VARIANT_FILES.keys()),
+                    help="Defaults to v3 for --pass-trajectory and v3.1 otherwise")
     ap.add_argument("--adapter-repo", default=DEFAULT_HF_ADAPTER_REPO)
     ap.add_argument("--passes", type=int, default=3, help="Recurrent core passes T (default: 3)")
     ap.add_argument(
@@ -75,6 +77,11 @@ def main() -> None:
     args = ap.parse_args()
     if not (1 <= int(args.passes) <= 8):
         ap.error(f"--passes must be in 1..8, got {args.passes}")
+    if args.pass_trajectory and (args.passes != 3 or (args.omega is not None and args.omega != 0)):
+        ap.error("--pass-trajectory uses three passes with --omega 0")
+    if args.pass_trajectory and args.variant == "v3.1":
+        ap.error("--pass-trajectory targets the v3 checkpoint")
+    args.variant = args.variant or ("v3" if args.pass_trajectory else "v3.1")
 
     import mlx.core as mx
     from huggingface_hub import hf_hub_download
@@ -132,6 +139,11 @@ def main() -> None:
     base_model, tokenizer = load(model_spec)
     model = LoopedQwen38(base_model, cfg)
     model.load_adapters(str(ckpt_path))
+    if args.pass_trajectory:
+        from pass_trajectory import load_pass_trajectory
+        model.cfg.loop_cd_omega = 0.0
+        effective_omega = 0.0
+        load_pass_trajectory(model, args.pass_trajectory)
     model.eval()
 
     use_mtp = not args.no_mtp and args.passes > 1

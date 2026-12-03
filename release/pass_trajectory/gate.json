@@ -1,0 +1,9 @@
+{
+  "format": "loopedqwen.pass_trajectory.v1",
+  "weight": [
+    -0.05738268047571182,
+    1.9000706672668457,
+    -1.1112496852874756
+  ],
+  "scalar_only": false
+}
