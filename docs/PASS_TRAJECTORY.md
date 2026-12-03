@@ -6,13 +6,17 @@ For each token, let `h0, h1, h2` be the outputs of the three core passes. Define
 
 The author's LoopCD provides a related, fixed extrapolation at inference. This experiment asks whether learning the coefficient from the direction and magnitude of successive hidden updates helps on code tracing. A one-coefficient control learns a constant from the same data, initialization and optimizer. It separates the effect of learning an overall step size from the effect of using the two trajectory features.
 
+## Observed on the 27B model
+
+After 12 updates on a G4, the mean per-item cross-entropy on the 48 held-out traces was 2.45194 for the original v3, 2.45487 for the learned constant, and 2.42612 for the learned trajectory correction. The adaptive coefficient ranged from −0.445 to +0.226 at supervised positions. These values cover answer tokens and EOS under teacher forcing. Greedy exact match measures whether the model can produce the entire answer on its own.
+
 ## Reproduce the pilot
 
 The experiment uses the MLX 8-bit conversion of `Qwen/Qwen3.8-27B` at `37561816e66b5b9153b1b64c10968c18c1e6f4a0` and the author's `ckpt_final.safetensors` and adjacent metadata from `sliderforthewin/Looped-Qwen3.8-27B` at `121768407da1c98dc883dc5b2390cfaa06d234a3`. The adapter's SHA-256 is `0983e9d8c0c44d8d8daa5f0f8213724a33ca6498c5bcc9dd5ee962511b918596`. The original BF16 LiveCodeBench reproduction used a separate evaluation protocol.
 
 Training uses 48 deterministic Python execution traces from six program families. The held-out set uses 48 traces from six different families. The additional public evaluation includes every CRUXEval item whose reference output is an integer literal, with a direct-answer prompt. That yields 97 of the 800 public problems. These problems are evaluation-only. All three generation arms use greedy decoding, a 16-token cap, and exact equality after stripping surrounding whitespace.
 
-With the base in `$MODEL`, the author's adapter in `$CKPT` and a writable output directory in `$OUT`, run the following from the repository root in an MLX environment with `mlx-lm` and `pyarrow` installed.
+With the base in `$MODEL`, the author's adapter in `$CKPT` and a writable output directory in `$OUT`, run the following from the repository root in an MLX environment with `mlx-lm` installed.
 
 ```bash
 mkdir -p "$OUT"

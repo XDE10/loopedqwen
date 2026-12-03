@@ -25,8 +25,6 @@ from typing import Any, Optional
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-import pyarrow.parquet as pq
-
 CODE_BLOCK_RE = re.compile(r"```(?:python)?\s*\n(.*?)```", re.DOTALL)
 
 LCB_IMPORTS = (
@@ -305,6 +303,7 @@ def main():
     ap.add_argument("--out", default="runs/v2_coder/eval_public")
     args = ap.parse_args()
 
+    import pyarrow.parquet as pq
     import mlx.core as mx
     from mlx_lm import load
     from looped_qwen38 import LoopConfig, LoopedQwen38
