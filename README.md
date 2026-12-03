@@ -182,3 +182,11 @@ Full implementation recipes and architectural notes live in **[`docs/TO_EXPLORE.
 - [`looped_qwen38.py`](looped_qwen38.py), [`looped_qwen38_flash.py`](looped_qwen38_flash.py), & [`speculative.py`](speculative.py) — MLX `gated_workspace` wrappers (`Qwen3.8-27B` & `Qwen3.8-Flash-Next`), log-space WY GatedDeltaNet chunk scan, and MTP/DFlash2 speculative decoding
 - [`train_loop.py`](train_loop.py), [`scripts/train_flash_loop.py`](scripts/train_flash_loop.py), & [`train_drafter.py`](train_drafter.py) — Stage 1 SFT, Stage 2 RLVR, and BF16 MTP drafter training
 - [`runs/v3_bugopt/V3_SCORECARD.md`](runs/v3_bugopt/V3_SCORECARD.md) & [`docs/V31_AND_LOOPCD_REVIEW.md`](docs/V31_AND_LOOPCD_REVIEW.md) — Complete `80k` benchmark scorecard and `v3.1 + LoopCD` ablations
+
+## Prefix-only recovery CPU gate
+
+For the frozen five-arm replay of the existing 175-question archive, see
+[the prefix recovery gate protocol](docs/PREFIX_RECOVERY_GATE.md). It preserves
+the legacy recovery control, adds opt-in prefix-only recovery, and separates
+candidate selection from isolated canonical CPU judging. Ordinary evaluator
+calls keep their previous defaults; no model execution is required for replay.

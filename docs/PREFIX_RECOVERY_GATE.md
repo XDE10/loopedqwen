@@ -198,3 +198,93 @@ claiming validated attribution. Report W/L/net and IDs against both author and
 R0. Exact two-sided McNemar is descriptive on this exposed development set;
 passing a resource gate does not turn it into an independent result. A failed
 gate is retained and delivered without rule tuning or selective reruns.
+
+## CPU-contention investigation and serial attempt
+
+The first four-worker replay produced 115/118/120/121/122 for
+author/legacy/starter_fix/natural_stop/full. It differed from the archived
+author verdicts on `abc396_g` and `3717`, both near the unchanged 12-second
+limit. Separate serial diagnostics passed the same frozen submissions in
+11.6216 and 10.8381 seconds respectively. Both use only standard-library
+imports. Python, grader and candidate hashes were unchanged.
+
+The serial repair derives a new protocol with `judge_workers=1`, keeps the
+original selection manifest byte-identical, and reruns the complete 175
+questions and all unique submissions. It does not substitute the diagnostic
+passes into the first score. Preserve both complete attempts and the separate
+diagnostic record.
+
+```bash
+"$GATE_PY" scripts/derive_prefix_judge_attempt.py \
+  --from-dir "$GATE_OUT/results" --to-dir "$GATE_OUT/results_serial" \
+  --materialized-dir "$GATE_OUT/materialized" \
+  --grader-source "$GATE_INPUTS/author_grader.py"
+
+"$GATE_PY" scripts/replay_prefix_recovery.py judge \
+  --materialized-dir "$GATE_OUT/materialized" --output-dir "$GATE_OUT/results_serial" \
+  --dataset "$GATE_INPUTS/test6.jsonl" --runtime-python "$GATE_PY" \
+  --grader-source "$GATE_INPUTS/author_grader.py"
+```
+
+## Measured development replay results (2026-12-03)
+
+The complete serial attempt, selected before observing its scores, produced:
+
+| Arm | Passed / 175 | Accuracy | W / L vs same-run author | W / L vs R0 |
+| --- | ---: | ---: | ---: | ---: |
+| Author extraction | 117 | 66.86% | 0 / 0 | 0 / 3 |
+| Legacy R0 | 120 | 68.57% | 3 / 0 | 0 / 0 |
+| Starter/dispatch fix | 122 | 69.71% | 5 / 0 | 2 / 0 |
+| Natural-stop recovery | 123 | 70.29% | 6 / 0 | 3 / 0 |
+| Full recovery | **124** | **70.86%** | **7 / 0** | **4 / 0** |
+
+The seven wins are `abc387_f`, `abc397_f`, `abc397_e`, `3674`, `3781`,
+`3786`, and `3789`. The last four are incremental wins over R0. The four
+remaining changed candidates (`abc389_f`, `abc394_e`, `arc193_d`, `3701`)
+still fail; no alternative draft was tried after seeing these results.
+
+Both complete attempts have exactly the same paired wins/losses and IDs.
+The full method gains 4.00 percentage points over the same-run author
+extractor. The development-set exact McNemar p is 0.015625 (vs R0: 0.125).
+These are exposed-development measurements, not independent holdout evidence.
+
+Validation: **97 CPU tests passed**; 175/175 original extraction matches;
+63/63 valid LeetCode public interfaces; static changes 0/6/9/10/11; all 140
+compilable original code hashes preserved; zero budget violations. Each
+complete attempt actually judged 186 unique question/code pairs, including
+152 nonempty submissions, and linked those receipts to all 875 arm/question
+records. No infrastructure error or unsandboxed fallback occurred.
+
+Full selection consumed 2.0632 CPU seconds over 175 questions (mean 11.79 ms,
+p95 154.22 ms); the instrumented author extraction arm consumed 0.4491 s.
+The serial judging stage took 350.26 s wall time and 344.62 s summed worker
+and child CPU time. There were zero new generated tokens or model calls.
+
+### Numerical gate passed; exact archive reproduction remains unresolved
+
+All four numerical thresholds pass: +7 over author, +4 over R0, zero
+compilable-original modifications, and zero budget violations. The stricter
+archive-reproduction guard remains false. Although the serial author's total
+is also 117, its verdict set matches only **173/175** archived labels:
+
+| Question | Archived | Four workers | Complete serial |
+| --- | --- | --- | --- |
+| `abc396_g` | Pass | Fail, 12.0055 s | Pass, 11.0665 s |
+| `3794` | Fail | Fail, 12.0172 s | Pass, 8.7514 s |
+| `3717` | Pass | Fail, 12.1135 s | Fail, 12.1209 s |
+
+Code, Python and canonical grader hashes are identical across these attempts.
+The earlier isolated diagnostic for `3717` passed, but that result was not
+spliced into either complete score. Timing near the unchanged deadline and
+the cross-attempt changes support execution-time sensitivity; the canonical
+boolean-only logs do not capture a precise exception class for every failure.
+
+`summary.json` therefore records `numerical_thresholds_met=true`,
+`baseline_exactly_reproduced=false`, and
+`recommend_prepare_independent_holdout=false`. First stabilize the CPU judge
+environment before opening an independent holdout. GPU work and training
+remain paused. No further best-of retries or rule tuning were performed.
+
+Artifacts, both complete attempts, frozen manifests, source equivalence,
+independent verification, previous audit exports and timeout diagnostics:
+[project Drive delivery folder](https://drive.google.com/drive/folders/1xJ-F27qbRFnRdyWAMDn-qpuKHoRgpzBK).
