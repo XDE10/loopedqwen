@@ -27,6 +27,7 @@ Supports two modes:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import random
@@ -40,16 +41,47 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "vllm_looped_qwen38"))
 
-import pyarrow.parquet as pq
-from scripts.vllm_eval_grid import (
-    build_prompt_for,
-    download_parquet_cached,
-    grade_item_for,
-    load_all_suites,
-)
+from scripts.capped_code_recovery import recover_capped_code, select_prefix_code
+from scripts.eval_public_coding import extract_code, grade_livecodebench
+
+
+def prefix_boundary_finish(prefix_token_ids, *, budget, observed_finish_reason, eos_token_ids):
+    """At the cap, use visible EOS rather than the later stream's stop state."""
+    if len(prefix_token_ids) >= budget:
+        return "stop" if prefix_token_ids[budget - 1] in eos_token_ids else "length"
+    return observed_finish_reason
+
+
+def grade_24k_prefix(
+    *, token_ids, tokenizer, thinking, finish_80k, pass_80k, rescued_80k,
+    grade_at, grade_selected, prefix_selection=None, prefix_finish=None, budget=24576,
+):
+    """Grade a frozen candidate once, or retain the original default behavior.
+
+    A short, unchanged prefix is exactly the answer already graded at 80k.
+    With a new selection on a long stream, skip grading the discarded original
+    24k extraction. The 64k/80k evaluation is deliberately outside this helper.
+    """
+    if prefix_selection is not None:
+        if prefix_finish not in ("stop", "length"):
+            raise ValueError("A prefix-visible finish reason is required")
+        changed = bool(prefix_selection["changed"])
+        if len(token_ids) <= budget and not changed:
+            return pass_80k, False, prefix_finish
+        return bool(grade_selected(prefix_selection["code"])), changed, prefix_finish
+    if len(token_ids) <= budget:
+        finish = finish_80k if len(token_ids) < budget or finish_80k == "stop" else "length"
+        return pass_80k, rescued_80k, finish
+    text = tokenizer.decode(token_ids[:budget], skip_special_tokens=True)
+    trace = f"<think>\n{text}" if thinking and not text.lstrip().startswith("<think>") else text
+    passed, recovered = grade_at(trace, "length")
+    return passed, recovered, "length"
 
 
 def load_suites_for_mode(mode: str, cache_dir: Path, cap_tokens: int = 81920, aime_trials: int = 1) -> Dict[str, dict]:
+    import pyarrow.parquet as pq
+    from scripts.vllm_eval_grid import download_parquet_cached
+
     if mode == "stage1a-completion":
         he_items = pq.read_table(str(ROOT / "data/public_benchmarks/test-00000-of-00001-5973903632b82d40.parquet")).to_pylist()
         lcb_all = [json.loads(l) for l in (ROOT / "data/public_benchmarks/test6.jsonl").read_text().splitlines() if l.strip()]
@@ -325,11 +357,14 @@ def run_worker_depth(
     hf_repo: str = "",
     hf_out_prefix: str = "v3_runs/vllm_eval_stage1a_80k",
     tag: str = "",
+    recover_capped: bool = False,
+    prefix_recovery: str = "off",
 ) -> None:
     import torch
-    from transformers import AutoTokenizer
+    from transformers import AutoConfig, AutoTokenizer
     from vllm import LLM, ModelRegistry, SamplingParams
     from vllm.plugins import load_general_plugins
+    from scripts.vllm_eval_grid import build_prompt_for, grade_item_for
 
     # Refresh prev_dir from HF right before running depth T in stage1a-completion mode
     if mode == "stage1a-completion" and prev_dir and hf_repo and os.environ.get("HF_TOKEN"):
@@ -380,6 +415,12 @@ def run_worker_depth(
     )
 
     tok = AutoTokenizer.from_pretrained(model_id)
+    prefix_eos_ids = set()
+    if prefix_recovery != "off":
+        eos_ids = AutoConfig.from_pretrained(model_id).eos_token_id
+        prefix_eos_ids = {eos_ids} if isinstance(eos_ids, int) else set(eos_ids)
+        if not prefix_eos_ids or any(type(value) is not int for value in prefix_eos_ids):
+            raise ValueError("Prefix recovery requires model-config EOS token IDs")
     # Note: for T=1 with unmodified stock baseline, LoopedQwen3_5ForCausalLM with T=1 is
     # mathematically & bit-for-bit identical to stock Qwen3_5ForCausalLM (verified 100% parity).
     hf_ov: Dict[str, Any] = {"architectures": ["LoopedQwen3_5ForCausalLM"]}
@@ -492,25 +533,68 @@ def run_worker_depth(
         raw_80k = gen.text
         full_80k = f"<think>\n{raw_80k}" if (thinking and not raw_80k.lstrip().startswith("<think>")) else raw_80k
         finish_80k = str(gen.finish_reason or "stop")
-        pass_80k = bool(grade_item_for(sname, it, full_80k, thinking))
+        prefix_selection = None
+        prefix_finish = None
+        if prefix_recovery != "off" and thinking and sname.startswith("livecodebench"):
+            # Materialize first. Neither later text nor its eventual finish state
+            # enters the new selector. Only the 24k score uses this opt-in rule.
+            prefix_tids = tids[:24576]
+            prefix_finish = prefix_boundary_finish(
+                prefix_tids, budget=24576, observed_finish_reason=finish_80k,
+                eos_token_ids=prefix_eos_ids,
+            )
+            prefix_selection = select_prefix_code(
+                prefix_tids, tokenizer=tok, starter_code=it.get("starter_code") or "",
+                finish_reason=prefix_finish, variant=prefix_recovery, max_tokens=24576,
+            )
+            # Freeze the unique answer before any test result is requested.
+            selection_dir = out_dir / "prefix_selections"
+            selection_dir.mkdir(parents=True, exist_ok=True)
+            selection_file = selection_dir / f"{sname}_{eff_tag}_{idx:03d}.json"
+            selection_record = {
+                "suite": sname, "T": T, "i": idx,
+                "prefix_token_ids_sha256": hashlib.sha256(
+                    json.dumps(prefix_tids, separators=(",", ":")).encode()
+                ).hexdigest(),
+                **prefix_selection,
+            }
+            if selection_file.exists():
+                frozen = json.loads(selection_file.read_text())
+                for key in ("variant", "prefix_token_ids_sha256", "selected_code_sha256", "original_code_sha256"):
+                    if frozen.get(key) != selection_record[key]:
+                        raise RuntimeError(f"Frozen prefix selection changed: {selection_file}, {key}")
+            else:
+                with selection_file.open("x") as handle:
+                    json.dump(selection_record, handle, ensure_ascii=False, indent=2)
+                    handle.write("\n")
+                    handle.flush()
+                    os.fsync(handle.fileno())
+
+        def grade_at(trace, finish):
+            if recover_capped and thinking and sname.startswith("livecodebench"):
+                original = extract_code(trace, True)
+                code = recover_capped_code(trace, finish_reason=finish, final_code=original,
+                                           starter_code=it.get("starter_code") or "")
+                return bool(grade_livecodebench(it, code)), bool(code and not original)
+            return bool(grade_item_for(sname, it, trace, thinking)), False
+
+        pass_80k, rescued_80k = grade_at(full_80k, finish_80k)
 
         if n_tok <= 65536:
-            pass_64k = pass_80k
+            pass_64k, rescued_64k = pass_80k, rescued_80k
             finish_64k = finish_80k if n_tok < 65536 or finish_80k == "stop" else "length"
         else:
             txt_64k = tok.decode(tids[:65536], skip_special_tokens=True)
             full_64k = f"<think>\n{txt_64k}" if (thinking and not txt_64k.lstrip().startswith("<think>")) else txt_64k
-            pass_64k = bool(grade_item_for(sname, it, full_64k, thinking))
             finish_64k = "length"
+            pass_64k, rescued_64k = grade_at(full_64k, finish_64k)
 
-        if n_tok <= 24576:
-            pass_24k = pass_80k
-            finish_24k = finish_80k if n_tok < 24576 or finish_80k == "stop" else "length"
-        else:
-            txt_24k = tok.decode(tids[:24576], skip_special_tokens=True)
-            full_24k = f"<think>\n{txt_24k}" if (thinking and not txt_24k.lstrip().startswith("<think>")) else txt_24k
-            pass_24k = bool(grade_item_for(sname, it, full_24k, thinking))
-            finish_24k = "length"
+        pass_24k, rescued_24k, finish_24k = grade_24k_prefix(
+            token_ids=tids, tokenizer=tok, thinking=thinking, finish_80k=finish_80k,
+            pass_80k=pass_80k, rescued_80k=rescued_80k, grade_at=grade_at,
+            grade_selected=lambda code: grade_livecodebench(it, code),
+            prefix_selection=prefix_selection, prefix_finish=prefix_finish,
+        )
 
         tail_snip = raw_80k.rpartition("</think>")[2][-240:] if "</think>" in raw_80k else raw_80k[-240:]
         return {
@@ -526,6 +610,13 @@ def run_worker_depth(
             "finish": finish_80k,
             "reused_24k_stop": False,
             "tail": tail_snip,
+            **({"recovered_draft_24k": rescued_24k, "recovered_draft_64k": rescued_64k,
+                "recovered_draft": rescued_80k}
+               if recover_capped and thinking and sname.startswith("livecodebench") else {}),
+            **({"prefix_recovery_24k": {
+                key: value for key, value in prefix_selection.items()
+                if key not in ("code", "original_code")
+            }} if prefix_selection is not None else {}),
         }
 
     gen_results: Dict[Tuple[str, int], dict] = {}
@@ -652,6 +743,7 @@ def run_worker_depth(
             "reused_stops": len(reused),
             "newly_generated": n_tot - len(reused),
             "combined_wall_sec": round(dt_all, 1),
+            **({"prefix_recovery_24k": prefix_recovery} if prefix_recovery != "off" else {}),
         }
         out_f = out_dir / f"{sname}_{eff_tag}.jsonl"
         out_f.write_text("\n".join(json.dumps(r) for r in rows + [summary]) + "\n")
@@ -725,12 +817,48 @@ def main() -> None:
     ap.add_argument("--prev-dir", default="runs/v3_bugopt/vllm_eval_stage1a_600")
     ap.add_argument("--hf-repo", default="")
     ap.add_argument("--hf-out-prefix", default="v3_runs/vllm_eval_stage1a_80k")
+    ap.add_argument("--recover-capped-code", action="store_true",
+                    help="Use an in-thought Python draft only when LiveCodeBench reaches the cap without a final program")
+    ap.add_argument("--prefix-recovery", choices=["off", "starter_fix", "natural_stop", "full"], default="off",
+                    help="Opt-in prefix-only recovery for the 24k LiveCodeBench score; 64k/80k remain author extraction")
     ap.add_argument("--worker-depth", type=int, default=0)
     ap.add_argument("--worker-tag", default="")
     args = ap.parse_args()
 
     out_dir = Path(args.out_dir).resolve()
+    if args.recover_capped_code and args.prefix_recovery != "off":
+        ap.error("--recover-capped-code is the legacy control and cannot be combined with --prefix-recovery")
+    if (args.recover_capped_code or args.prefix_recovery != "off") and (
+        args.prev_dir or out_dir == Path(ap.get_default("out_dir")).resolve()
+    ):
+        ap.error("Recovery requires --prev-dir '' and a separate --out-dir")
     out_dir.mkdir(parents=True, exist_ok=True)
+    recovery_marker = out_dir / "capped-code-recovery-v1.enabled"
+    prefix_marker = out_dir / "prefix-code-recovery-v1.json"
+    if args.prefix_recovery != "off":
+        protocol = {
+            "variant": args.prefix_recovery, "budget_tokens": 24576,
+            "selector_sha256": hashlib.sha256((ROOT / "scripts/capped_code_recovery.py").read_bytes()).hexdigest(),
+            "extractor_sha256": hashlib.sha256((ROOT / "scripts/eval_public_coding.py").read_bytes()).hexdigest(),
+            "evaluator_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        }
+        if recovery_marker.exists():
+            ap.error("This output directory belongs to a legacy capped-code recovery run")
+        if prefix_marker.exists():
+            if json.loads(prefix_marker.read_text()) != protocol:
+                ap.error("Prefix recovery protocol changed; choose a new output directory")
+        elif any(out_dir.glob("*.jsonl")):
+            ap.error("Choose an empty output directory when enabling prefix recovery")
+        else:
+            prefix_marker.write_text(json.dumps(protocol, indent=2) + "\n")
+    elif prefix_marker.exists():
+        ap.error("This output directory belongs to a prefix recovery run")
+    if args.recover_capped_code:
+        if not recovery_marker.is_file() and any(out_dir.glob("*.jsonl")):
+            ap.error("Choose an empty output directory when enabling capped-code recovery")
+        recovery_marker.touch(exist_ok=True)
+    elif recovery_marker.is_file():
+        ap.error("This output directory belongs to a capped-code recovery run")
     prev_dir = Path(args.prev_dir).resolve() if args.prev_dir else None
     cache_dir = out_dir / ".cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -750,6 +878,8 @@ def main() -> None:
             hf_repo=args.hf_repo,
             hf_out_prefix=args.hf_out_prefix,
             tag=args.worker_tag,
+            recover_capped=args.recover_capped_code,
+            prefix_recovery=args.prefix_recovery,
         )
         return
 
@@ -805,6 +935,10 @@ def main() -> None:
             "--worker-depth", str(T),
             "--worker-tag", tag_s,
         ]
+        if args.recover_capped_code:
+            cmd.append("--recover-capped-code")
+        if args.prefix_recovery != "off":
+            cmd.extend(["--prefix-recovery", args.prefix_recovery])
         if ckpt_abs:
             cmd.extend(["--ckpt", ckpt_abs])
 

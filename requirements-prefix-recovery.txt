@@ -1,0 +1,4 @@
+# CPU-only replay; use CPython 3.12.3, matching the archived judge.
+tokenizers==0.22.2
+pyarrow==26.0.1
+pytest==9.2.0

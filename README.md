@@ -131,6 +131,22 @@ Evaluated under official `Qwen3.8` sampling (`temperature=1.0`, `top_p=0.95`, `t
 
 ---
 
+## Optional recovery for capped coding answers
+
+The vLLM coding evaluator can recover a complete Python draft from a thinking trace that reaches its token cap without a final program. It uses the latest fenced draft that compiles and matches the public starter interface or provides a standard-input entry point. The selection requires zero extra model tokens and reads no test results. Explicit final code and natural completions retain the original behavior.
+
+Use a dedicated directory for this experimental mode:
+
+```bash
+python scripts/vllm_eval_uncapped.py --mode full-external --passes 3 \
+  --ckpt /path/to/ckpt_final.safetensors --cap-tokens 24576 \
+  --recover-capped-code --prev-dir '' --out-dir runs/capped-code-recovery
+```
+
+The output marks which items used a draft. A marked item still has to pass the existing benchmark grader.
+
+---
+
 ## Twice the Core Depth — Half the Surface Tokens
 
 ![Token Compression and MTP Speed Parity](assets/charts/02_speed_and_latency_breakthrough.png)
